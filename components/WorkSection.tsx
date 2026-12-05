@@ -20,7 +20,7 @@ const CASE_STUDIES: CaseStudy[] = [
     tags: ["Design tool", "Design engineering", "AI"],
     title: "Product prototyping made 90% faster and more traceable for teamwork",
     subtitle: "Cheval Studio, my own prototyping tool",
-    href: "/work/cheval",
+    href: "/work/design-studio",
   },
   {
     id: "cal-discover",
