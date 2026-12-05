@@ -158,7 +158,7 @@ export function TasteNotesSection() {
   return (
     <section
       id="writing"
-      className="relative z-20 mx-auto max-w-[1360px] bg-white px-6 pt-10 pb-24 sm:px-10"
+      className="relative z-10 mx-auto -mt-10 max-w-[1360px] bg-white px-6 pt-0 pb-24 sm:-mt-16 sm:px-10"
     >
       {/* Header Row */}
       <div className="flex flex-col justify-between gap-6 md:flex-row md:items-end">
