@@ -139,20 +139,19 @@ export function BeyondWorkSection() {
 
   return (
     <section
-      id="beyond-work"
-      className="relative z-20 w-full overflow-hidden bg-white py-24 sm:py-32"
+     id="beyond-work"
+     className="relative z-20 w-full overflow-x-clip bg-white pt-0 pb-0"
+     >
+     <div
+      ref={stageRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerCancel={handlePointerUp}
+       className={`relative mx-auto flex h-[540px] w-full max-w-[1440px] items-center justify-center select-none sm:h-[600px] ${
+       isDragging ? "cursor-grabbing" : "cursor-grab"
+      }`}
     >
-      {/* Interactive 3D Orbit Stage */}
-      <div
-        ref={stageRef}
-        onPointerDown={handlePointerDown}
-        onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
-        className={`relative mx-auto flex h-[640px] w-full max-w-[1440px] items-center justify-center select-none sm:h-[740px] ${
-          isDragging ? "cursor-grabbing" : "cursor-grab"
-        }`}
-      >
         {/* Centered Headline & Copy (z-32 sits between back & front orbiting cards) */}
         <div className="pointer-events-none relative z-[32] -mt-20 flex max-w-[460px] flex-col items-center px-6 text-center">
           <h2 className="font-sans text-[clamp(3.6rem,8vw,6.8rem)] leading-[0.88] font-medium tracking-[-0.04em] text-[#0d0d0d]">
