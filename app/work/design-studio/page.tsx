@@ -6,19 +6,33 @@ import { ArrowUpRight, Eye, Heart, X } from "lucide-react";
 import { PageMinimizeTransition } from "@/components/PageMinimizeTransition";
 import {
   ConnectedSectionRail,
-  type RailSectionItem,
+  type RailGroup,
 } from "@/components/ConnectedSectionRail";
 
-const RAIL_SECTIONS: RailSectionItem[] = [
-  { id: "overview", label: "Overview" },
-  { id: "competitor-analysis", label: "Competitor analysis" },
-  { id: "research", label: "Research" },
-  { id: "solution", label: "Solution" },
-  { id: "iterations", label: "Iterations" },
-  { id: "teamwork", label: "Teamwork" },
-  { id: "under-the-hood", label: "Under the hood" },
-  { id: "impact", label: "Impact" },
-  { id: "reflection", label: "Reflection" },
+const RAIL_GROUPS: RailGroup[] = [
+  {
+    items: [
+      { id: "overview", label: "Overview" },
+      { id: "competitor-analysis", label: "Competitor analysis" },
+      { id: "research", label: "Research" },
+      { id: "solution", label: "Solution" },
+    ],
+  },
+  {
+    items: [
+      { id: "iterations", label: "Iterations" },
+      { id: "teamwork", label: "Teamwork" },
+    ],
+  },
+  {
+    items: [{ id: "under-the-hood", label: "Under the hood" }],
+  },
+  {
+    items: [
+      { id: "impact", label: "Impact" },
+      { id: "reflection", label: "Reflection" },
+    ],
+  },
 ];
 
 const COMPETITOR_CARDS = [
@@ -154,7 +168,7 @@ function MatrixMark({ state }: { state: string }) {
 
 export default function DesignStudioCaseStudyPage() {
   const [liked, setLiked] = useState(false);
-  const [views] = useState(2853);
+  const [views] = useState(2857);
 
   return (
     <PageMinimizeTransition>
@@ -235,16 +249,16 @@ export default function DesignStudioCaseStudyPage() {
           </dl>
         </header>
 
-        <div className="mt-12 overflow-hidden rounded-[28px] border border-black/[0.06] bg-[#e9f5ff] p-4 shadow-sm sm:p-8">
-          <img
-            src="/design_1.png"
-            alt="Cheval Design Studio canvas and Inbox v12 variants"
-            className="w-full rounded-[20px] object-cover shadow-md"
-          />
+        <div className="rounded-t-[20px] bg-white pt-3 pr-0 pb-0 pl-3 sm:pt-4 sm:pl-4">
+              <img
+                src="/design_1.png"
+                alt="Cheval Design Studio canvas and Inbox v12 variants"
+                className="block h-auto w-full rounded-tl-[16px] object-cover object-left-top"
+              />
         </div>
 
         <div className="mt-20 grid grid-cols-1 gap-12 lg:grid-cols-[200px_1fr] lg:gap-16">
-          <ConnectedSectionRail items={RAIL_SECTIONS} />
+          <ConnectedSectionRail groups={RAIL_GROUPS} />
 
           <div className="max-w-[920px] space-y-24">
             <section id="overview" className="scroll-mt-28 space-y-6">
