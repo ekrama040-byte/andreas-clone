@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { Inter, Instrument_Serif } from "next/font/google";
 import "./globals.css";
+import { SkyThemeProvider } from "@/components/SkyThemeContext";
+import { PageMinimizeTransition } from "@/components/PageMinimizeTransition";
 
 const inter = Inter({
   subsets: ["latin"],
@@ -29,8 +31,10 @@ export default function RootLayout({
 }) {
   return (
     <html lang="en" className={`${inter.variable} ${instrumentSerif.variable}`}>
-      <body className="bg-white text-[#0d0d0d] antialiased selection:bg-[#0088ff]/20">
-        {children}
+      <body className="antialiased">
+        <SkyThemeProvider>
+          <PageMinimizeTransition>{children}</PageMinimizeTransition>
+        </SkyThemeProvider>
       </body>
     </html>
   );
