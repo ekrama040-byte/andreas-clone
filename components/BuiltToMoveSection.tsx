@@ -4,12 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { useScroll, useMotionValueEvent, AnimatePresence, motion } from "framer-motion";
 import { ArrowUpRight, X } from "lucide-react";
 import { SkySeam } from "./SkySeam";
-
-const GLOBE_SEA = "#00A3FF";
-const GLOBE_OCEAN_SHADE = "#0094EB";
-const GLOBE_HATCH = "#7CD0FF";
-const GLOBE_DOT = "#FFFFFF";
-const PAGE_BG = "#FFFFFF";
+import { useSkyTheme, type SkyPalette } from "@/components/SkyThemeContext";
+import { makeToneFills } from "@/lib/skyEngine";
 
 const BAYER_4X4 = [
   [0, 8, 2, 10],
@@ -125,6 +121,22 @@ type HorseRigCache = {
 
 let horseRigCache: HorseRigCache | null = null;
 
+function darkenHex(hex: string, amount = 0.09): string {
+  const clean = hex.replace("#", "");
+  const full =
+    clean.length === 3
+      ? clean
+          .split("")
+          .map((c) => c + c)
+          .join("")
+      : clean;
+  const num = parseInt(full, 16);
+  const r = Math.max(0, Math.round(((num >> 16) & 255) * (1 - amount)));
+  const g = Math.max(0, Math.round(((num >> 8) & 255) * (1 - amount)));
+  const b = Math.max(0, Math.round((num & 255) * (1 - amount)));
+  return `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
+}
+
 function addPoly(path: Path2D, pts: string) {
   pts.split(" ").forEach((pair, idx) => {
     const [x, y] = pair.split(",").map(Number);
@@ -200,7 +212,9 @@ function drawGallopingHorse(
   x: number,
   y: number,
   scale: number,
-  gait: GaitState
+  gait: GaitState,
+  seaColor: string,
+  dotColor: string
 ) {
   const rig = getHorseRig();
   const pose = computePose(gait);
@@ -218,7 +232,6 @@ function drawGallopingHorse(
       return;
     }
 
-    // 1. Static torso (outside cutout polygons)
     ctx.save();
     ctx.clip(rig.body, "evenodd");
     ctx.fill(rig.mark);
@@ -267,15 +280,14 @@ function drawGallopingHorse(
   ctx.translate(x - 12.5 * scale, y - 20.07 * scale);
   ctx.scale(scale, scale);
 
-  // Subtle blue halo so the white horse pops over white continents
-  ctx.shadowColor = GLOBE_SEA;
+  // Active-ink halo so the white horse pops over white continents
+  ctx.shadowColor = seaColor;
   ctx.shadowBlur = 5;
-  ctx.fillStyle = GLOBE_DOT;
+  ctx.fillStyle = dotColor;
   drawRiggedPass();
 
-  // Sharp foreground pass
   ctx.shadowBlur = 0;
-  ctx.fillStyle = GLOBE_DOT;
+  ctx.fillStyle = dotColor;
   drawRiggedPass();
 
   ctx.restore();
@@ -333,11 +345,20 @@ interface LabelPos {
 }
 
 export function BuiltToMoveSection() {
+  const { palette } = useSkyTheme();
+  const paletteRef = useRef<SkyPalette>(palette);
+  paletteRef.current = palette;
+
   const sectionRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const progressRef = useRef(0);
   const lastScrollTimeRef = useRef(-Infinity);
   const gaitRef = useRef<GaitState>({ phase: 0, stride: 0 });
+  const toneCacheRef = useRef<{
+    key: string;
+    fills: Array<string | CanvasPattern>;
+    oceanShade: string;
+  } | null>(null);
   const [dialogOpen, setDialogOpen] = useState(false);
 
   const { scrollYProgress } = useScroll({
@@ -359,6 +380,10 @@ export function BuiltToMoveSection() {
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
+
+    const activePalette = paletteRef.current;
+    const globeSea = activePalette.deep;
+    const globeDot = activePalette.pale;
 
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -393,6 +418,24 @@ export function BuiltToMoveSection() {
     ctx.clearRect(0, 0, w, h);
 
     const cell = Math.round(lerp(w < 640 ? 12 : 16, w < 640 ? 9 : 12, shrinkT));
+
+    // Cache the 5-tone skyEngine dither fills for the active palette + cell size
+    // (dpr = 1 here because ctx.setTransform(dpr, ...) is already applied)
+    const cacheKey = `${activePalette.id}-${cell}`;
+    if (!toneCacheRef.current || toneCacheRef.current.key !== cacheKey) {
+      toneCacheRef.current = {
+        key: cacheKey,
+        fills: makeToneFills(
+          ctx,
+          { deep: activePalette.deep, mid: activePalette.mid, pale: activePalette.pale },
+          1,
+          cell
+        ),
+        oceanShade: darkenHex(activePalette.deep, 0.09),
+      };
+    }
+    const { fills, oceanShade } = toneCacheRef.current;
+
     const minX = Math.max(0, Math.floor((cx - radius - cell) / cell) * cell);
     const maxX = Math.min(w, Math.ceil((cx + radius + cell) / cell) * cell);
     const minY = Math.max(0, Math.floor((cy - radius - cell) / cell) * cell);
@@ -429,14 +472,19 @@ export function BuiltToMoveSection() {
         const land = getLandStrength(lat, lon);
         const threshold =
           BAYER_4X4[Math.floor(y / cell) & 3][Math.floor(x / cell) & 3] / 16;
-        const rim = rho > 0.88 ? (rho - 0.88) / 0.12 : 0;
+        const rim = rho > 0.86 ? (rho - 0.86) / 0.14 : 0;
 
-        if (land > 0.42 + threshold * 0.24) {
-          ctx.fillStyle = GLOBE_DOT;
-        } else if (land > 0.16 + threshold * 0.22 || rim > 0.45 + threshold * 0.35) {
-          ctx.fillStyle = GLOBE_HATCH;
+        // 5-tone skyEngine ramp: [deep, checker(deep,mid), mid, checker(mid,pale), pale]
+        if (land > 0.46 + threshold * 0.2) {
+          ctx.fillStyle = fills[4]; // solid pale (#FFF)
+        } else if (land > 0.34 + threshold * 0.2) {
+          ctx.fillStyle = fills[3]; // checker(mid, pale)
+        } else if (land > 0.18 + threshold * 0.22 || rim > 0.52 + threshold * 0.32) {
+          ctx.fillStyle = fills[2]; // solid mid
+        } else if (rim > 0.22 + threshold * 0.3) {
+          ctx.fillStyle = fills[1]; // checker(deep, mid)
         } else {
-          ctx.fillStyle = shrinkT > 0.08 ? GLOBE_OCEAN_SHADE : GLOBE_SEA;
+          ctx.fillStyle = shrinkT > 0.08 ? oceanShade : fills[0];
         }
 
         ctx.fillRect(x, y, cell, cell);
@@ -462,14 +510,14 @@ export function BuiltToMoveSection() {
 
       ctx.beginPath();
       pts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-      ctx.strokeStyle = GLOBE_DOT;
+      ctx.strokeStyle = globeDot;
       ctx.lineWidth = 7;
       ctx.lineCap = "round";
       ctx.stroke();
 
       ctx.beginPath();
       pts.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y)));
-      ctx.strokeStyle = GLOBE_SEA;
+      ctx.strokeStyle = globeSea;
       ctx.lineWidth = 3;
       ctx.lineCap = "round";
       ctx.stroke();
@@ -486,11 +534,11 @@ export function BuiltToMoveSection() {
       if (!pt.visible) return;
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 6, 0, Math.PI * 2);
-      ctx.fillStyle = GLOBE_DOT;
+      ctx.fillStyle = globeDot;
       ctx.fill();
       ctx.beginPath();
       ctx.arc(pt.x, pt.y, 3, 0, Math.PI * 2);
-      ctx.fillStyle = GLOBE_SEA;
+      ctx.fillStyle = globeSea;
       ctx.fill();
     };
 
@@ -501,7 +549,15 @@ export function BuiltToMoveSection() {
     if (p > 0.08) {
       const hPt = projectOrtho(horseLat, horseLon, camLat, camLon, cx, cy, radius);
       if (hPt.visible) {
-        drawGallopingHorse(ctx, hPt.x, hPt.y, lerp(3.4, 2.9, shrinkT), gait);
+        drawGallopingHorse(
+          ctx,
+          hPt.x,
+          hPt.y,
+          lerp(3.4, 2.9, shrinkT),
+          gait,
+          globeSea,
+          globeDot
+        );
       }
     }
 
@@ -516,6 +572,12 @@ export function BuiltToMoveSection() {
       });
     }
   };
+
+  // Repaint immediately whenever the Visitor Pass color changes
+  useEffect(() => {
+    toneCacheRef.current = null;
+    drawFrame(progressRef.current, gaitRef.current, false);
+  }, [palette]);
 
   useMotionValueEvent(scrollYProgress, "change", (latest) => {
     if (latest !== progressRef.current) {
@@ -569,11 +631,17 @@ export function BuiltToMoveSection() {
       <div className="relative h-[460vh] w-full">
         <div className="sticky top-0 h-screen w-full overflow-hidden bg-white">
           <div
-            style={{ opacity: ui.blueBgOpacity, backgroundColor: GLOBE_SEA }}
-            className="pointer-events-none absolute inset-0 z-0"
+            style={{
+              opacity: ui.blueBgOpacity,
+              backgroundColor: palette.deep,
+            }}
+            className="pointer-events-none absolute inset-0 z-0 transition-colors duration-300"
           />
 
-          <canvas ref={canvasRef} className="relative z-10 h-full w-full" />
+          <canvas
+            ref={canvasRef}
+            className="relative z-10 h-full w-full [image-rendering:pixelated]"
+          />
 
           {ui.poland.visible && (
             <div
@@ -645,6 +713,7 @@ export function BuiltToMoveSection() {
           </div>
         </div>
       </div>
+
       {/* Live Drifting 5-Tone Pixelated Cloud Seam */}
       <SkySeam />
 
@@ -681,7 +750,10 @@ export function BuiltToMoveSection() {
                 {MOVEMENTS.map((m, i) => (
                   <div key={i} className="space-y-3">
                     {m.quote && (
-                      <blockquote className="border-l-2 border-[#00A3FF] pl-4 font-serif text-xl italic text-[#0d0d0d]">
+                      <blockquote
+                        style={{ borderColor: palette.deep }}
+                        className="border-l-2 pl-4 font-serif text-xl italic text-[#0d0d0d]"
+                      >
                         &ldquo;{m.quote.text}&rdquo;
                         <footer className="mt-1 font-sans text-xs not-italic text-neutral-500">
                           — {m.quote.by}
