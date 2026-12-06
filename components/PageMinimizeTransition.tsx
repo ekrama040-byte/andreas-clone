@@ -12,6 +12,7 @@ const SHRINK_MS = 380;
 const RISE_AT_MS = 300;
 const RISE_MS = 460;
 const GROW_MS = 420;
+const SAFETY_RESET_MS = 4500;
 
 export function PageMinimizeTransition({
   children,
@@ -36,14 +37,29 @@ export function PageMinimizeTransition({
     arrived: false,
   });
 
+  const activeRef = useRef(false);
   const latestChildrenRef = useRef<React.ReactNode>(children);
   latestChildrenRef.current = children;
 
   const startPathRef = useRef(pathname);
   const startTimeRef = useRef(0);
-  const pushTimerRef = useRef<number | null>(null);
+  const safetyTimerRef = useRef<number | null>(null);
 
-  // 1. Intercept internal link clicks -> freeze current page as outgoing layer & shrink to 0.8
+  const resetTransition = () => {
+    if (safetyTimerRef.current) {
+      window.clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = null;
+    }
+    activeRef.current = false;
+    setTransition({
+      active: false,
+      outgoingNode: null,
+      outgoingScrollY: 0,
+      arrived: false,
+    });
+  };
+
+  // 1. Intercept internal link clicks -> freeze outgoing page & push route immediately
   useEffect(() => {
     const handleClick = (e: MouseEvent) => {
       if (
@@ -72,16 +88,18 @@ export function PageMinimizeTransition({
       e.preventDefault();
       e.stopPropagation();
 
-      if (transition.active) return;
+      if (activeRef.current) return;
 
       const dest = `${nextUrl.pathname}${nextUrl.search}${nextUrl.hash}`;
-      const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      const reduced = window.matchMedia(
+        "(prefers-reduced-motion: reduce)"
+      ).matches;
       if (reduced) {
         router.push(dest);
         return;
       }
 
-      router.prefetch(dest);
+      activeRef.current = true;
       startPathRef.current = pathname;
       startTimeRef.current = performance.now();
 
@@ -92,20 +110,23 @@ export function PageMinimizeTransition({
         arrived: false,
       });
 
-      if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
-      pushTimerRef.current = window.setTimeout(() => {
-        router.push(dest);
-      }, 120);
+      // Start route navigation immediately while outgoing page shrinks (no setTimeout to get cancelled)
+      router.push(dest, { scroll: false });
+
+      // Safety fallback in case navigation fails or is aborted
+      if (safetyTimerRef.current) window.clearTimeout(safetyTimerRef.current);
+      safetyTimerRef.current = window.setTimeout(() => {
+        if (activeRef.current) resetTransition();
+      }, SAFETY_RESET_MS);
     };
 
     window.addEventListener("click", handleClick, true);
     return () => {
       window.removeEventListener("click", handleClick, true);
-      if (pushTimerRef.current) window.clearTimeout(pushTimerRef.current);
     };
-  }, [pathname, router, transition.active]);
+  }, [pathname, router]);
 
-  // 2. Run outgoing shrink (1 -> 0.8 in 380ms) as soon as outgoing layer mounts
+  // 2. Shrink outgoing page (1 -> 0.8 in 380ms)
   useEffect(() => {
     if (!transition.active || !outgoingRef.current) return;
     outgoingRef.current.animate(
@@ -117,20 +138,26 @@ export function PageMinimizeTransition({
     );
   }, [transition.active]);
 
-  // 3. Detect when the new route finishes mounting
+  // 3. Detect when the new route mounts
   useEffect(() => {
-    if (!transition.active || pathname === startPathRef.current) return;
-    setTransition((prev) => ({ ...prev, arrived: true }));
-  }, [pathname, transition.active]);
+    if (!activeRef.current || pathname === startPathRef.current) return;
+    setTransition((prev) => (prev.arrived ? prev : { ...prev, arrived: true }));
+  }, [pathname]);
 
-  // 4. Slide incoming layer up at 0.8 scale to override outgoing, then grow 0.8 -> 1
+  // 4. Slide incoming page up from bottom at 0.8 scale, then expand 0.8 -> 1
   useEffect(() => {
-    if (!transition.active || !transition.arrived || !incomingRef.current) return;
+    if (!transition.active || !transition.arrived || !incomingRef.current) {
+      return;
+    }
 
     const el = incomingRef.current;
     let cancelled = false;
 
     const finishSequence = async () => {
+      // Let React paint the new page inside the offscreen container before animating
+      await new Promise((r) => requestAnimationFrame(r));
+      if (cancelled) return;
+
       const elapsed = performance.now() - startTimeRef.current;
       const delay = Math.max(0, RISE_AT_MS - elapsed);
 
@@ -174,12 +201,7 @@ export function PageMinimizeTransition({
 
       el.getAnimations().forEach((a) => a.cancel());
       window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
-      setTransition({
-        active: false,
-        outgoingNode: null,
-        outgoingScrollY: 0,
-        arrived: false,
-      });
+      resetTransition();
     };
 
     finishSequence();
@@ -217,10 +239,14 @@ export function PageMinimizeTransition({
         </div>
       </div>
 
-      {/* Layer 2: Arriving page sliding up at 0.8 scale to override, then growing to 1 */}
+      {/* Layer 2: Arriving page starts offscreen at 0.8 scale, rises to override, then grows to 1 */}
       {transition.arrived && (
         <div
           ref={incomingRef}
+          style={{
+            transform: `translateY(100%) scale(${DEPTH})`,
+            borderRadius: "20px",
+          }}
           className="absolute inset-0 z-20 overflow-hidden bg-white shadow-[0_24px_80px_rgba(0,0,0,0.2)] [contain:layout_paint] will-change-transform"
         >
           {children}
