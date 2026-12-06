@@ -1,462 +1,655 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { motion, useScroll, useMotionValueEvent } from "framer-motion";
-import { ArrowUpRight } from "lucide-react";
-import { Navbar } from "./Navbar";
+import { RefreshCw } from "lucide-react";
+import { Navbar } from "@/components/Navbar";
+import { SkyCanvas } from "@/components/SkyCanvas";
+import {
+  SKY_PALETTES,
+  SKY_THEME_ORDER,
+  useSkyTheme,
+} from "@/components/SkyThemeContext";
+import {
+  applyClearMask,
+  buildSky,
+  createTextClearMask,
+  makeToneFills,
+  trimBottomEdge,
+  type SkyRect,
+} from "@/lib/skyEngine";
 
-// Lighter, airier sky-blue palette matching video_1.mp4
-const SKY_PALETTE = [
-  "#38B6FF",
-  "#5CC6FF",
-  "#85D6FF",
-  "#ADE4FF",
-  "#D3F1FF",
-  "#EEF9FF",
-];
+const ROLES = [
+  "Designer",
+  "Engineer",
+  "Founder",
+  "Recruiter",
+  "Friend",
+  "Just curious",
+] as const;
 
-interface PixelParticle {
-  // Starting position in State 1 (corner/edge border)
-  startX: number;
-  startY: number;
-  // Midpoint position in State 1.5 (large center 9x9 cloud square)
-  midX: number;
-  midY: number;
-  // Final position in State 2 (inline small tile between Design & Engineer)
-  endX: number;
-  endY: number;
-  // Animation & noise properties
-  delay: number;
-  noiseSeed: number;
-  isStray: boolean;
-  isTileMember: boolean;
+type VisitorRole = (typeof ROLES)[number];
+
+const BEFORE_WORDS = ["Designer", "who", "ships", "with", "vision"];
+
+// Exact reference constants from landing-v87-MgOwCLs-.js
+const CELL = 22;
+const WIND_SEC = 40;
+const PEEK_PX = 80;
+const STEPS = 12;
+const TARGET_FPS = 24;
+
+function clamp01(v: number) {
+  return Math.min(1, Math.max(0, v));
 }
 
-// Lightweight deterministic 2D value noise for drifting clouds
-function hash2D(x: number, y: number) {
-  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-  return n - Math.floor(n);
-}
-
-function smoothNoise(x: number, y: number) {
-  const ix = Math.floor(x);
-  const iy = Math.floor(y);
-  const fx = x - ix;
-  const fy = y - iy;
-  const ux = fx * fx * (3 - 2 * fx);
-  const uy = fy * fy * (3 - 2 * fy);
-
-  const a = hash2D(ix, iy);
-  const b = hash2D(ix + 1, iy);
-  const c = hash2D(ix, iy + 1);
-  const d = hash2D(ix + 1, iy + 1);
-
-  return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+function quantize(v: number, steps: number) {
+  if (v <= 0) return 0;
+  if (v >= 1) return 1;
+  return Math.ceil(v * steps) / steps;
 }
 
 function easeInOutCubic(t: number) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
 
-function clamp01(v: number) {
-  return Math.max(0, Math.min(1, v));
-}
-
 export function PixelSkyHero() {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const tileAnchorRef = useRef<HTMLSpanElement>(null);
+  const { themeId, palette, seed, setThemeId, regenerateSky } = useSkyTheme();
 
-  // Scroll progress across the 220vh sticky hero wrapper (0 -> 1)
-  const { scrollYProgress } = useScroll({
-    target: containerRef,
-    offset: ["start start", "end end"],
-  });
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const stickyRef = useRef<HTMLElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const titleRef = useRef<HTMLHeadingElement | null>(null);
+  const bioRef = useRef<HTMLParagraphElement | null>(null);
+  const slotRef = useRef<HTMLSpanElement | null>(null);
 
   const progressRef = useRef(0);
-  const [phase, setPhase] = useState<"vision" | "morphing" | "growth">("vision");
-  const [textFadeProgress, setTextFadeProgress] = useState(0);
-  const [growthReveal, setGrowthReveal] = useState(0);
+  const hoveredRef = useRef(false);
 
-  useMotionValueEvent(scrollYProgress, "change", (latest) => {
-    progressRef.current = latest;
+  const [progress, setProgress] = useState(0);
+  const [landed, setLanded] = useState(false);
+  const [cubeBox, setCubeBox] = useState({ x: 0, y: 0, size: 48 });
+  const [badgeHovered, setBadgeHovered] = useState(false);
 
-    if (latest < 0.28) {
-      setPhase("vision");
-    } else if (latest < 0.72) {
-      setPhase("morphing");
-    } else {
-      setPhase("growth");
-    }
-
-    // 0.0 -> 0.25 fades out "Designer who ships with vision"
-    setTextFadeProgress(clamp01(latest / 0.25));
-    // 0.72 -> 0.94 reveals "Design [tile] Engineer / who ships growth"
-    setGrowthReveal(clamp01((latest - 0.72) / 0.22));
-  });
-
-  // Allow clicking the hero to smoothly scroll between State 1 and State 2
-  const toggleHeroState = () => {
-    if (!containerRef.current) return;
-    const rect = containerRef.current.getBoundingClientRect();
-    const scrollableDistance = containerRef.current.offsetHeight - window.innerHeight;
-    const targetScroll =
-      progressRef.current < 0.5
-        ? window.scrollY + rect.top + scrollableDistance * 0.98
-        : window.scrollY + rect.top;
-
-    window.scrollTo({ top: targetScroll, behavior: "smooth" });
-  };
+  const [passOpen, setPassOpen] = useState(false);
+  const [visitorName, setVisitorName] = useState("");
+  const [visitorRole, setVisitorRole] = useState<VisitorRole>("Recruiter");
+  const [copiedShare, setCopiedShare] = useState(false);
 
   useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return;
+    hoveredRef.current = badgeHovered;
+  }, [badgeHovered]);
 
-    let animationFrameId = 0;
-    let particles: PixelParticle[] = [];
-    let cellSize = 26;
-    let width = window.innerWidth;
-    let height = window.innerHeight;
-
-    const buildParticles = () => {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      width = window.innerWidth;
-      height = window.innerHeight;
-      canvas.width = width * dpr;
-      canvas.height = height * dpr;
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-
-      cellSize = width < 640 ? 20 : 26;
-      const cols = Math.ceil(width / cellSize);
-      const rows = Math.ceil(height / cellSize);
-
-      // Center large square dimensions (State 1.5 at ~0:09.5)
-      const midGridCount = 9;
-      const midCell = width < 640 ? 22 : 27;
-      const midSize = midGridCount * midCell;
-      const midOriginX = (width - midSize) / 2;
-      const midOriginY = height * 0.43 - midSize / 2;
-
-      // Measure the exact inline anchor for State 2 ("Design [tile] Engineer")
-      let tileRect = {
-        left: width / 2 - 44,
-        top: height * 0.34,
-        width: 88,
-        height: 88,
-      };
-      if (tileAnchorRef.current) {
-        const r = tileAnchorRef.current.getBoundingClientRect();
-        if (r.width > 0) {
-          tileRect = {
-            left: r.left,
-            top: r.top,
-            width: r.width,
-            height: r.height,
-          };
-        }
-      }
-
-      const endGridCount = 9;
-      const endCell = tileRect.width / endGridCount;
-
-      const nextParticles: PixelParticle[] = [];
-      let tileIndex = 0;
-
-      for (let r = 0; r < rows; r++) {
-        for (let c = 0; c < cols; c++) {
-          const x = c * cellSize;
-          const y = r * cellSize;
-          const nx = c / cols;
-          const ny = r / rows;
-
-          // Carve out the exact corner & top-edge silhouette from video_1.mp4:
-          // - Top edge wavy sky band
-          // - Heavy top-left & top-right corners
-          // - Heavy bottom-left & bottom-right corners
-          // - Wide open white center behind the typography
-          const topWave = 0.14 + 0.05 * Math.sin(nx * Math.PI * 3.2) + 0.04 * hash2D(c, r);
-          const isTopBand = ny < topWave;
-          const isTopLeft = nx < 0.22 && ny < 0.24 - nx * 0.6;
-          const isTopRight = nx > 0.78 && ny < 0.24 - (1 - nx) * 0.6;
-          const isBottomLeft = nx < 0.26 && ny > 0.66 + nx * 0.85;
-          const isBottomRight = nx > 0.74 && ny > 0.66 + (1 - nx) * 0.85;
-          const isBottomStrip = ny > 0.89 && hash2D(c * 1.7, r * 2.3) > 0.35;
-
-          if (
-            isTopBand ||
-            isTopLeft ||
-            isTopRight ||
-            isBottomLeft ||
-            isBottomRight ||
-            isBottomStrip
-          ) {
-            const slot = tileIndex % (midGridCount * midGridCount);
-            const tr = Math.floor(slot / midGridCount);
-            const tc = slot % midGridCount;
-
-            const isTileMember = tileIndex < midGridCount * midGridCount;
-            const isStray = !isTileMember && tileIndex % 11 === 0;
-            tileIndex++;
-
-            nextParticles.push({
-              startX: x,
-              startY: y,
-              midX: midOriginX + tc * midCell,
-              midY: midOriginY + tr * midCell,
-              endX: tileRect.left + tc * endCell,
-              endY: tileRect.top + tr * endCell,
-              delay: isStray ? 0.14 + hash2D(c, r) * 0.16 : hash2D(c, r) * 0.18,
-              noiseSeed: hash2D(c + 13, r + 29) * 10,
-              isStray,
-              isTileMember,
-            });
-          }
-        }
-      }
-
-      // Guarantee the 9x9 center cloud tile is always 100% populated
-      while (tileIndex < midGridCount * midGridCount) {
-        const slot = tileIndex;
-        const tr = Math.floor(slot / midGridCount);
-        const tc = slot % midGridCount;
-        tileIndex++;
-        nextParticles.push({
-          startX: tc % 2 === 0 ? 0 : width - cellSize,
-          startY: 0,
-          midX: midOriginX + tc * midCell,
-          midY: midOriginY + tr * midCell,
-          endX: tileRect.left + tc * endCell,
-          endY: tileRect.top + tr * endCell,
-          delay: hash2D(tc, tr) * 0.15,
-          noiseSeed: hash2D(tc + 7, tr + 3) * 10,
-          isStray: false,
-          isTileMember: true,
-        });
-      }
-
-      particles = nextParticles;
+  // Exact scroll progress: se = clamp01((sticky.top - stage.top) / (stage.height - sticky.height))
+  useEffect(() => {
+    const syncScroll = () => {
+      const stage = stageRef.current;
+      const sticky = stickyRef.current;
+      if (!stage || !sticky) return;
+      const sRect = stage.getBoundingClientRect();
+      const kRect = sticky.getBoundingClientRect();
+      const travel = sRect.height - kRect.height;
+      const se = travel <= 0 ? 1 : clamp01((kRect.top - sRect.top) / travel);
+      progressRef.current = se;
+      setProgress(se);
     };
 
-    buildParticles();
-    window.addEventListener("resize", buildParticles);
-
-    const render = (timeMs: number) => {
-      const t = timeMs * 0.00055;
-      const p = progressRef.current;
-
-      ctx.clearRect(0, 0, width, height);
-
-      // Phase 1 (0.12 -> 0.62): Converge from corners into center 9x9 square
-      const convergeBase = clamp01((p - 0.12) / 0.5);
-      // Phase 2 (0.62 -> 0.90): Shrink center 9x9 square into inline tile
-      const shrinkT = easeInOutCubic(clamp01((p - 0.62) / 0.28));
-
-      const midCell = width < 640 ? 22 : 27;
-      const endCell =
-        tileAnchorRef.current && tileAnchorRef.current.offsetWidth > 0
-          ? tileAnchorRef.current.offsetWidth / 9
-          : 9.8;
-
-      for (let i = 0; i < particles.length; i++) {
-        const pt = particles[i];
-
-        // Staggered convergence per particle
-        const localConverge = easeInOutCubic(
-          clamp01((convergeBase - pt.delay) / (1 - pt.delay))
-        );
-
-        // Non-tile particles fade out cleanly as they merge into the center cloud
-        let alpha = 1;
-        if (!pt.isTileMember) {
-          alpha = 1 - clamp01((localConverge - 0.55) / 0.45);
-          if (alpha <= 0.01) continue;
-        }
-
-        // Interpolate position: corner -> center square -> inline badge
-        const cx = pt.startX + (pt.midX - pt.startX) * localConverge;
-        const cy = pt.startY + (pt.midY - pt.startY) * localConverge;
-
-        const finalX = cx + (pt.endX - cx) * shrinkT;
-        const finalY = cy + (pt.endY - cy) * shrinkT;
-
-        // Interpolate pixel square size
-        const sizePhase1 = cellSize + (midCell - cellSize) * localConverge;
-        const size = sizePhase1 + (endCell - sizePhase1) * shrinkT;
-
-        // Live drifting cloud shade
-        const cloudVal = smoothNoise(
-          pt.midX * 0.015 + t * 0.8 + pt.noiseSeed * 0.08,
-          pt.midY * 0.015 - t * 0.35
-        );
-
-        // Subtle cloud cutout inside the square (white cloud puffs!)
-        if (p > 0.45 && pt.isTileMember && cloudVal > 0.78) {
-          ctx.fillStyle = `rgba(244, 250, 255, ${alpha})`;
-        } else {
-          const colorIdx = Math.min(
-            SKY_PALETTE.length - 1,
-            Math.floor(cloudVal * SKY_PALETTE.length)
-          );
-          ctx.globalAlpha = alpha;
-          ctx.fillStyle = SKY_PALETTE[colorIdx];
-        }
-
-        ctx.fillRect(
-          Math.floor(finalX),
-          Math.floor(finalY),
-          Math.ceil(size + 0.5),
-          Math.ceil(size + 0.5)
-        );
-        ctx.globalAlpha = 1;
-      }
-
-      animationFrameId = requestAnimationFrame(render);
-    };
-
-    animationFrameId = requestAnimationFrame(render);
-
+    syncScroll();
+    window.addEventListener("scroll", syncScroll, { passive: true });
+    window.addEventListener("resize", syncScroll);
     return () => {
-      cancelAnimationFrame(animationFrameId);
-      window.removeEventListener("resize", buildParticles);
+      window.removeEventListener("scroll", syncScroll);
+      window.removeEventListener("resize", syncScroll);
     };
   }, []);
 
-  // Word-by-word stagger opacity for "Designer who / ships with vision"
-  const visionWordsLine1 = ["Designer", "who"];
-  const visionWordsLine2 = ["ships", "with", "vision"];
+  // Exact 24 FPS Hero Sky + Feathered Clear Mask + Jagged Bottom Edge + Cube Arc
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const sticky = stickyRef.current;
+    if (!canvas || !sticky) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+
+    const colors = { deep: palette.deep, mid: palette.mid, pale: palette.pale };
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const originTime = performance.now();
+
+    let rafId = 0;
+    let lastDraw = -Infinity;
+    let width = 0;
+    let height = 0;
+    let dpr = 1;
+    let slotRect = { x: 0, y: 0, size: 54 };
+    let clearMask: ((cx: number, cy: number) => number) | null = null;
+    let titleCenterY = 0;
+    let mouthOpen = 0;
+
+    const measure = () => {
+      const kRect = sticky.getBoundingClientRect();
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = sticky.clientWidth;
+      height = sticky.clientHeight;
+      if (!width || !height) return;
+
+      canvas.width = Math.round(width * dpr);
+      canvas.height = Math.round(height * dpr);
+
+      const scaleX = kRect.width / width || 1;
+      const rel = (r: DOMRect): SkyRect => ({
+        x: (r.left - kRect.left) / scaleX,
+        y: (r.top - kRect.top) / scaleX,
+        w: r.width / scaleX,
+        h: r.height / scaleX,
+      });
+
+      if (slotRef.current) {
+        const sr = rel(slotRef.current.getBoundingClientRect());
+        slotRect = { x: sr.x, y: sr.y, size: Math.max(36, sr.h) };
+      }
+
+      const rects: SkyRect[] = [];
+      if (titleRef.current) {
+        const tr = rel(titleRef.current.getBoundingClientRect());
+        titleCenterY = tr.y + tr.h / 2;
+        rects.push(tr);
+        if (bioRef.current) {
+          const br = rel(bioRef.current.getBoundingClientRect());
+          rects.push(br, {
+            x: br.x,
+            y: tr.y,
+            w: br.w,
+            h: br.y + br.h - tr.y,
+          });
+        }
+      }
+
+      clearMask = rects.length ? createTextClearMask(rects, CELL, seed) : null;
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(sticky);
+    document.fonts?.ready.then(measure);
+
+    const draw = (now: number) => {
+      rafId = requestAnimationFrame(draw);
+
+      if (now - lastDraw < 1000 / TARGET_FPS) return;
+      lastDraw = now;
+      if (!width || !height) return;
+
+      const se = reduced ? 1 : progressRef.current;
+
+      // Exact landing-v87 formulas:
+      const be = quantize(1 - clamp01((se - 0.05) / 0.5), Math.max(2, Math.round(STEPS * 0.6)));
+      const me = easeInOutCubic(clamp01((se - 0.6) / 0.25));
+      const arcLift = Math.sin(Math.PI * me) * height * 0.08;
+
+      const shift = reduced ? 0 : ((now - originTime) / 1000) * (width / WIND_SEC);
+
+      const homeSize = Math.min(CELL * 10, width * 0.32);
+      const home = {
+        x: (width - homeSize) / 2,
+        y: (titleCenterY || (height - PEEK_PX) / 2) - homeSize / 2,
+        size: homeSize,
+      };
+
+      const cube = {
+        x: home.x + (slotRect.x - home.x) * me,
+        y: home.y + (slotRect.y - home.y) * me - arcLift,
+        size: home.size + (slotRect.size - home.size) * me,
+      };
+
+      const isLanded = me >= 0.995;
+      setLanded((prev) => (prev === isLanded ? prev : isLanded));
+      if (isLanded) {
+        setCubeBox((prev) =>
+          Math.abs(prev.x - cube.x) < 1 &&
+          Math.abs(prev.y - cube.y) < 1 &&
+          Math.abs(prev.size - cube.size) < 1
+            ? prev
+            : { x: cube.x, y: cube.y, size: cube.size }
+        );
+      }
+
+      const targetMouth = isLanded && hoveredRef.current ? 1 : 0;
+      mouthOpen += (targetMouth - mouthOpen) * 0.32;
+      if (Math.abs(targetMouth - mouthOpen) < 0.01) mouthOpen = targetMouth;
+
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      const fills = makeToneFills(ctx, colors, dpr, CELL);
+
+      // 1) 4-sided drifting sky with exact feathered text clear mask & jagged bottom edge
+      if (be > 0.01) {
+        const raw = buildSky({
+          width,
+          height,
+          cell: CELL,
+          seed,
+          shift,
+          clouds: false,
+          reveal: "none",
+        });
+
+        const trimmed = trimBottomEdge(
+          raw.cells,
+          CELL,
+          height - PEEK_PX - CELL,
+          CELL * 3,
+          seed,
+          shift
+        );
+
+        ctx.save();
+        ctx.globalAlpha = be;
+        for (const item of trimmed) {
+          if (!item) continue;
+          const cellObj = clearMask ? applyClearMask(item, clearMask) : item;
+          ctx.fillStyle = fills[cellObj.tone];
+          ctx.fillRect(
+            Math.round(cellObj.x * dpr),
+            Math.round(cellObj.y * dpr),
+            Math.ceil(cellObj.w * dpr),
+            Math.ceil(cellObj.h * dpr)
+          );
+        }
+        ctx.restore();
+      }
+
+      // 2) Collected pixel cube flying into the inline slot + printer-slot mouth on hover
+      const cubeAlpha = clamp01((se - 0.18) / 0.25);
+      if (cubeAlpha > 0.01) {
+        const gridN = 6;
+        const subCell = cube.size / gridN;
+        const blockField = buildSky({
+          width: cube.size,
+          height: cube.size,
+          cell: subCell,
+          seed: seed + 5,
+          shift: shift * 0.45,
+          clouds: false,
+        });
+        const cubeFills = makeToneFills(ctx, colors, dpr, Math.max(10, subCell));
+
+        ctx.save();
+        ctx.globalAlpha = cubeAlpha;
+
+        const splitRow = gridN - 2;
+        const splitPx = mouthOpen * subCell * 0.42;
+
+        for (const c of blockField.cells) {
+          const rowIdx = Math.floor(c.y / subCell);
+          const colIdx = Math.floor(c.x / subCell);
+          const isInnerCol = colIdx >= 1 && colIdx <= gridN - 2;
+          let dy = 0;
+          if (mouthOpen > 0.01 && isInnerCol) {
+            dy = rowIdx < splitRow ? -splitPx * 0.45 : splitPx;
+          }
+
+          ctx.fillStyle = cubeFills[c.tone];
+          ctx.fillRect(
+            Math.round((cube.x + c.x) * dpr),
+            Math.round((cube.y + c.y + dy) * dpr),
+            Math.ceil(c.w * dpr),
+            Math.ceil(c.h * dpr)
+          );
+        }
+
+        if (mouthOpen > 0.05) {
+          const slotX = Math.round((cube.x + subCell) * dpr);
+          const slotW = Math.round((cube.size - subCell * 2) * dpr);
+          const slotY = Math.round((cube.y + splitRow * subCell - splitPx * 0.45) * dpr);
+          const slotH = Math.max(2, Math.round(splitPx * 1.45 * dpr));
+          ctx.fillStyle = "rgba(0,0,0,0.45)";
+          ctx.fillRect(slotX, slotY, slotW, slotH);
+        }
+
+        ctx.restore();
+      }
+    };
+
+    rafId = requestAnimationFrame(draw);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro.disconnect();
+    };
+  }, [palette, seed]);
+
+  const out = clamp01(progress / 0.3);
+  const swapped = progress >= 0.62; // exact kr = 0.62
+  const navbarVisible = progress < 0.2 || progress > 0.88;
+  const displayTitle = visitorName.trim() || visitorRole;
+
+  const handleShare = async () => {
+    try {
+      await navigator.clipboard.writeText(window.location.href);
+      setCopiedShare(true);
+      window.setTimeout(() => setCopiedShare(false), 1800);
+    } catch {}
+  };
 
   return (
     <>
-     <Navbar visible={textFadeProgress < 0.35 || growthReveal > 0.92} />
-      {/* 220vh scroll runway gives the exact smooth corner-to-corner morph */}
-      <section ref={containerRef} className="relative h-[220vh] w-full bg-white">
-        <div
-          onClick={toggleHeroState}
-          title="Scroll or click to trigger transition"
-          className="sticky top-0 flex h-screen w-full cursor-pointer flex-col items-center justify-center overflow-hidden bg-white"
+      <div className="pointer-events-auto">
+        <Navbar visible={navbarVisible} />
+      </div>
+
+      {/* Exact screens = 1.8 * max(640px, 100svh) */}
+      <div
+        ref={stageRef}
+        style={{ height: "calc(1.8 * max(640px, 100svh))" }}
+        className="relative w-full"
+      >
+        <section
+          ref={stickyRef}
+          style={{ height: "max(640px, 100svh)" }}
+          className="sticky top-0 w-full overflow-hidden bg-transparent"
         >
-          {/* Full-viewport Pixel Sky Canvas */}
+          {/* Sky canvas sits behind .copy inside .sticky, and .sticky sits above WorkSection */}
           <canvas
             ref={canvasRef}
-            className="pointer-events-none absolute inset-0 z-10"
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-10 h-full w-full [image-rendering:pixelated]"
           />
 
-          {/* Centered Hero Typography */}
-          <div className="relative z-20 -mt-12 flex w-full max-w-5xl flex-col items-center px-6 text-center">
-            <div className="relative flex min-h-[180px] w-full items-center justify-center sm:min-h-[240px]">
-              {/* STATE 1 HEADLINE: "Designer who / ships with vision" */}
-              <h1
-                aria-hidden={phase === "growth"}
-                className="font-serif text-[clamp(3.4rem,8.4vw,7.4rem)] italic leading-[0.95] tracking-[-0.025em] text-[#0d0d0d] select-none"
+          {/* Centered Copy positioned strictly above peek + 24px */}
+          <div
+            style={{ bottom: `${PEEK_PX + 24}px` }}
+            className="pointer-events-none absolute top-0 right-0 left-0 z-20 flex flex-col items-center justify-center gap-8 px-6 pt-[72px] text-center sm:px-10"
+          >
+            <h1
+              ref={titleRef}
+              className="relative grid w-full max-w-[12em] place-items-center font-serif text-[clamp(44px,8.2vw+18px,132px)] leading-[1.08] italic font-normal tracking-[-0.03em] text-[#050505]"
+            >
+              {/* Phase 1: word-by-word stagger exit */}
+              <span
+                aria-hidden={swapped}
+                className="col-start-1 row-start-1 flex flex-wrap items-center justify-center gap-x-[0.26em]"
               >
-                <span className="block">
-                  {visionWordsLine1.map((word, idx) => {
-                    const wordOpacity =
-                      1 - clamp01((textFadeProgress - idx * 0.14) / 0.45);
-                    return (
-                      <span
-                        key={word}
-                        style={{ opacity: wordOpacity }}
-                        className="inline-block mr-[0.22em] last:mr-0 transition-opacity duration-75"
-                      >
-                        {word}
-                      </span>
-                    );
-                  })}
-                </span>
-                <span className="block">
-                  {visionWordsLine2.map((word, idx) => {
-                    const wordOpacity =
-                      1 - clamp01((textFadeProgress - (idx + 2) * 0.14) / 0.45);
-                    return (
-                      <span
-                        key={word}
-                        style={{ opacity: wordOpacity }}
-                        className="inline-block mr-[0.22em] last:mr-0 transition-opacity duration-75"
-                      >
-                        {word}
-                      </span>
-                    );
-                  })}
-                </span>
-              </h1>
+                {BEFORE_WORDS.map((word, idx) => {
+                  const gone = clamp01(out * 1.8 - idx * 0.16);
+                  return (
+                    <span
+                      key={word}
+                      style={{
+                        opacity: 1 - gone,
+                        transform: `translateY(${gone * -0.25}em)`,
+                      }}
+                      className="inline-block will-change-transform"
+                    >
+                      {word}
+                    </span>
+                  );
+                })}
+              </span>
 
-              {/* STATE 2 HEADLINE: "Design [pixel tile] Engineer / who ships growth" */}
-              <h1
-                className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center font-serif text-[clamp(3.4rem,8.4vw,7.4rem)] italic leading-[0.95] tracking-[-0.025em] text-[#0d0d0d] select-none"
+              {/* Phase 2: Design [slot] Engineer / who ships growth */}
+              <span
+                aria-hidden={!swapped}
+                className={`col-start-1 row-start-1 flex flex-col items-center justify-center transition-opacity duration-300 ${
+                  swapped ? "opacity-100" : "opacity-0"
+                }`}
               >
-                <span className="flex items-center justify-center gap-[0.18em]">
-                  <motion.span
-                    style={{
-                      opacity: growthReveal,
-                      x: (1 - growthReveal) * 18,
-                    }}
-                  >
-                    Design
-                  </motion.span>
-
-                  {/* Invisible anchor that tells the canvas where to park the 9x9 tile */}
+                <span className="inline-flex flex-wrap items-center justify-center gap-x-[0.24em]">
+                  <span>Design</span>
                   <span
-                    ref={tileAnchorRef}
-                    className="inline-block h-[0.78em] w-[0.78em] shrink-0 align-middle"
+                    ref={slotRef}
+                    aria-hidden="true"
+                    className="inline-block h-[0.74em] w-[0.74em] align-middle"
                   />
-
-                  <motion.span
-                    style={{
-                      opacity: growthReveal,
-                      x: (1 - growthReveal) * -18,
-                    }}
-                  >
-                    Engineer
-                  </motion.span>
+                  <span>Engineer</span>
                 </span>
-                <motion.span
-                  style={{
-                    opacity: growthReveal,
-                    y: (1 - growthReveal) * 16,
-                  }}
-                  className="block"
-                >
-                  who ships growth
-                </motion.span>
-              </h1>
-            </div>
+                <span>who ships growth</span>
+              </span>
+            </h1>
 
-            {/* Persistent Subtitle */}
-            <p className="mt-7 max-w-[540px] font-sans text-[15px] leading-[1.6] tracking-[-0.01em] text-[#525252] sm:text-[17px]">
+            <p
+              ref={bioRef}
+              className="m-0 max-w-[34em] text-[18px] leading-[1.45] font-normal tracking-[-0.01em] text-[#111111] sm:text-[20px]"
+            >
               I&apos;m Andreas, making precise, joyful interfaces and the tools
               to build them, from first sketch to production so that your team
               ships and your business grows.
             </p>
           </div>
 
-          {/* Bottom Peek of the Work Section (Matches bottom 10% of video_1.mp4) */}
-          <div className="pointer-events-none absolute bottom-0 left-0 right-0 z-20 mx-auto flex max-w-[1280px] translate-y-[42%] items-end gap-5 px-6 sm:px-10">
-            {/* Left Peek Card: Cheval / Design Studio */}
-            <div className="relative h-36 flex-1 rounded-t-3xl border border-black/[0.06] bg-[#f6f8fb] p-5 shadow-[0_-8px_30px_rgba(0,0,0,0.04)]">
-              <div className="flex items-center gap-2 text-[11px] font-medium text-neutral-400">
-                <span className="h-2.5 w-2.5 rounded-full bg-[#0088ff]/30" />
-                <span>Design Studio</span>
-                <span className="ml-2 rounded-full bg-white px-2.5 py-0.5 text-neutral-500 shadow-xs">
-                  Inbox
+          {/* Interactive Hit-Target + Peeking Ticket Stub over the landed cube */}
+          {landed && (
+            <div
+              style={{
+                left: `${cubeBox.x}px`,
+                top: `${cubeBox.y}px`,
+                width: `${cubeBox.size}px`,
+                height: `${cubeBox.size}px`,
+              }}
+              className="pointer-events-none absolute z-30"
+            >
+              <div
+                style={{
+                  top: `${cubeBox.size * 0.68}px`,
+                  left: `${cubeBox.size * 0.12}px`,
+                  width: `${cubeBox.size * 0.76}px`,
+                }}
+                className="pointer-events-none absolute overflow-hidden"
+              >
+                <div
+                  className={`rounded-b-[6px] border border-t-0 border-black/[0.09] bg-white px-1.5 py-1.5 shadow-[0_8px_20px_rgba(0,0,0,0.14)] transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    badgeHovered ? "translate-y-0" : "-translate-y-full"
+                  }`}
+                >
+                  <div
+                    className="w-full border-t-2 border-dotted"
+                    style={{ borderColor: palette.deep }}
+                  />
+                  <div className="mt-1 flex items-center justify-between gap-1">
+                    <span className="h-[3px] w-1/2 rounded-full bg-neutral-300" />
+                    <span
+                      className="h-[3px] w-1/3 rounded-full"
+                      style={{ backgroundColor: palette.deep }}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setPassOpen(true)}
+                onMouseEnter={() => setBadgeHovered(true)}
+                onMouseLeave={() => setBadgeHovered(false)}
+                aria-label="Your visitor pass"
+                className="group pointer-events-auto relative h-full w-full min-h-[44px] min-w-[44px] cursor-pointer rounded-[4px] bg-transparent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+              >
+                <span
+                  className={`pointer-events-none absolute bottom-[calc(100%+8px)] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-[10px] bg-black px-2.5 py-1.5 font-sans text-[13px] leading-[16px] font-medium text-white shadow-md transition-[opacity,transform] duration-100 ease-out ${
+                    badgeHovered
+                      ? "translate-y-0 opacity-100 delay-[400ms]"
+                      : "translate-y-1 opacity-0 delay-0"
+                  }`}
+                >
+                  Your visitor pass
                 </span>
+              </button>
+            </div>
+          )}
+        </section>
+      </div>
+
+      {/* Visitor Pass Full-Screen Modal Overlay */}
+      {passOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Your visitor pass"
+          className="pointer-events-auto fixed inset-0 z-[100] flex items-center justify-center p-4 sm:p-8"
+        >
+          <div className="pointer-events-none fixed inset-0">
+            <SkyCanvas cell={22} drift={40} clouds={false} seedOffset={11} />
+          </div>
+
+          <div className="relative z-10 grid w-full max-w-[760px] grid-cols-1 items-center gap-5 md:grid-cols-[1fr_1.05fr]">
+            {/* Left Card: Live Visitor Pass Ticket */}
+            <div className="rounded-[24px] bg-white p-6 shadow-[0_24px_60px_rgba(0,0,0,0.14)] ring-1 ring-black/[0.06]">
+              <div className="flex items-center justify-between text-[12px] text-[#737373]">
+                <span>Visitor pass</span>
+                <span className="font-medium text-[#0d0d0d]">No. 14,609</span>
               </div>
-              <div className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-[#0d0d0d] text-white">
-                <ArrowUpRight className="h-4 w-4" />
+
+              <div className="mt-4 aspect-square w-full overflow-hidden rounded-xl border border-black/[0.05]">
+                <SkyCanvas cell={16} drift={40} clouds={false} seedOffset={5} />
               </div>
+
+              <div className="mt-5">
+                <h3 className="text-[24px] font-medium tracking-tight text-[#0d0d0d]">
+                  {displayTitle}
+                </h3>
+                <p className="mt-1 text-[13px] leading-snug text-[#666666]">
+                  You are the 14,609th person to pick up a pass here.
+                </p>
+              </div>
+
+              <div
+                className="my-5 border-t-2 border-dotted"
+                style={{ borderColor: palette.deep }}
+              />
+
+              <dl className="space-y-1.5 text-[12px]">
+                <div className="flex items-center justify-between">
+                  <dt className="text-[#8c8c8c]">First visit</dt>
+                  <dd className="font-medium text-[#0d0d0d]">6 December 2026</dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-[#8c8c8c]">Visits</dt>
+                  <dd className="font-medium text-[#0d0d0d]">33</dd>
+                </div>
+                <div className="flex items-center justify-between">
+                  <dt className="text-[#8c8c8c]">Pass ID</dt>
+                  <dd className="flex items-center gap-2 font-mono text-[11px] font-medium text-[#0d0d0d]">
+                    <span
+                      className="inline-block h-2.5 w-14 rounded-xs"
+                      style={{
+                        background: `repeating-linear-gradient(90deg, ${palette.deep} 0 3px, transparent 3px 5px)`,
+                      }}
+                    />
+                    S60K-EFOU
+                  </dd>
+                </div>
+              </dl>
             </div>
 
-            {/* Right Peek Card: Dark Dotted Visual */}
-            <div className="hidden h-36 w-[30%] rounded-t-3xl bg-[#0d0d0d] p-5 shadow-[0_-8px_30px_rgba(0,0,0,0.08)] md:block">
-              <div className="mx-auto h-20 w-20 rounded-full border border-dashed border-white/30 bg-[radial-gradient(circle,rgba(255,255,255,0.28)_1px,transparent_1px)] [background-size:6px_6px]" />
+            {/* Right Card: Your Visitor Pass Customizer */}
+            <div className="rounded-[24px] bg-white p-6 shadow-[0_24px_60px_rgba(0,0,0,0.14)] ring-1 ring-black/[0.06] sm:p-7">
+              <h3 className="font-serif text-[32px] leading-none italic font-normal tracking-[-0.02em] text-[#0d0d0d]">
+                Your visitor pass
+              </h3>
+              <p className="mt-2 text-[13px] leading-relaxed text-[#666666]">
+                Change what it says and how it looks whenever you like.
+              </p>
+
+              <div className="mt-5">
+                <label
+                  htmlFor="visitor-pass-name"
+                  className="block text-[12px] font-medium text-[#525252]"
+                >
+                  Name on the pass
+                </label>
+                <input
+                  id="visitor-pass-name"
+                  type="text"
+                  value={visitorName}
+                  onChange={(e) => setVisitorName(e.target.value)}
+                  placeholder="Your name"
+                  className="mt-1.5 w-full rounded-xl border border-black/[0.1] bg-[#fafafa] px-3.5 py-2.5 text-[14px] text-[#0d0d0d] placeholder:text-[#a3a3a3] focus:border-black/30 focus:bg-white focus:outline-none"
+                />
+              </div>
+
+              <div className="mt-5">
+                <p className="text-[12px] font-medium text-[#525252]">Here as</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {ROLES.map((role) => {
+                    const active = visitorRole === role;
+                    return (
+                      <button
+                        key={role}
+                        type="button"
+                        onClick={() => setVisitorRole(role)}
+                        style={
+                          active
+                            ? {
+                                backgroundColor: palette.tint,
+                                color: palette.ink,
+                              }
+                            : undefined
+                        }
+                        className={`rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-colors ${
+                          active
+                            ? "ring-1 ring-black/[0.06]"
+                            : "bg-[#f4f4f4] text-[#404040] hover:bg-[#eaeaea]"
+                        }`}
+                      >
+                        {role}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="mt-5">
+                <p className="text-[12px] font-medium text-[#525252]">
+                  Ink and sky
+                </p>
+                <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+                  {SKY_THEME_ORDER.map((id) => {
+                    const p = SKY_PALETTES[id];
+                    const selected = themeId === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => setThemeId(id)}
+                        aria-label={`Set sky color to ${p.label}`}
+                        style={{ backgroundColor: p.swatch }}
+                        className={`h-7 w-7 rounded-full transition-transform hover:scale-110 ${
+                          selected
+                            ? "scale-110 ring-2 ring-[#0d0d0d] ring-offset-2"
+                            : ""
+                        }`}
+                      />
+                    );
+                  })}
+
+                  <button
+                    type="button"
+                    onClick={regenerateSky}
+                    className="ml-1 inline-flex items-center gap-1.5 rounded-full bg-[#f4f4f4] px-3 py-1.5 text-[12px] font-medium text-[#262626] transition-colors hover:bg-[#e8e8e8]"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    New sky
+                  </button>
+                </div>
+              </div>
+
+              <div className="mt-7 flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPassOpen(false)}
+                  className="rounded-full bg-[#0d0d0d] px-5 py-2.5 text-[13px] font-medium text-white transition-transform hover:scale-[1.02] active:scale-[0.98]"
+                >
+                  Keep my pass
+                </button>
+                <button
+                  type="button"
+                  onClick={handleShare}
+                  className="rounded-full bg-[#f3f3f3] px-5 py-2.5 text-[13px] font-medium text-[#0d0d0d] transition-colors hover:bg-[#e7e7e7]"
+                >
+                  {copiedShare ? "Copied!" : "Share"}
+                </button>
+              </div>
             </div>
           </div>
         </div>
-      </section>
+      )}
     </>
   );
 }
