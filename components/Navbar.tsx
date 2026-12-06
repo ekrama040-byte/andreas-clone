@@ -96,11 +96,72 @@ function HorseLogo({ size = 21 }: { size?: number }) {
   );
 }
 
-interface NavbarProps {
-  visible: boolean;
+function slowScrollToY(targetY: number) {
+  const startY = window.scrollY;
+  const distance = targetY - startY;
+  if (Math.abs(distance) < 2) return;
+
+  // ~1.25ms per pixel, clamped between 1.4s (short jump) and 3.4s (from top)
+  const durationMs = Math.min(3400, Math.max(1400, Math.abs(distance) * 1.25));
+
+  let rafId = 0;
+  let startTime: number | null = null;
+  let cancelled = false;
+
+  const cancel = () => {
+    cancelled = true;
+    cancelAnimationFrame(rafId);
+    cleanup();
+  };
+
+  const cleanup = () => {
+    window.removeEventListener("wheel", cancel);
+    window.removeEventListener("touchstart", cancel);
+    window.removeEventListener("keydown", cancel);
+  };
+
+  window.addEventListener("wheel", cancel, { passive: true });
+  window.addEventListener("touchstart", cancel, { passive: true });
+  window.addEventListener("keydown", cancel, { passive: true });
+
+  // Steady glide through the middle so every hero stage stays readable
+  const easeInOutSine = (t: number) => -(Math.cos(Math.PI * t) - 1) / 2;
+
+  const step = (now: number) => {
+    if (cancelled) return;
+    if (startTime === null) startTime = now;
+
+    const progress = Math.min((now - startTime) / durationMs, 1);
+    const nextY = startY + distance * easeInOutSine(progress);
+    window.scrollTo({ top: nextY, behavior: "instant" as ScrollBehavior });
+
+    if (progress < 1) {
+      rafId = requestAnimationFrame(step);
+    } else {
+      cleanup();
+    }
+  };
+
+  rafId = requestAnimationFrame(step);
 }
 
-export function Navbar({ visible }: NavbarProps) {
+interface NavbarProps {
+  visible?: boolean;
+}
+
+export function Navbar({ visible = true }: NavbarProps) {
+  const handleWorkClick = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    const target = document.getElementById("work");
+    if (!target) return;
+
+    e.preventDefault();
+    const targetY = Math.max(
+      0,
+      target.getBoundingClientRect().top + window.scrollY
+    );
+    slowScrollToY(targetY);
+  };
+
   return (
     <>
       <style>{`
@@ -183,6 +244,7 @@ export function Navbar({ visible }: NavbarProps) {
               <a
                 key={item}
                 href={`#${item.toLowerCase()}`}
+                onClick={item === "Work" ? handleWorkClick : undefined}
                 className="transition-colors hover:text-black"
               >
                 {item}
