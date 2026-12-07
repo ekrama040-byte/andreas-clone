@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { X } from "lucide-react";
+import { PillArrowLink } from "@/components/PillArrowLink";
 
 interface GalleryItem {
   id: number;
@@ -69,7 +70,7 @@ export function BeyondWorkSection() {
       const w = stage ? stage.clientWidth : window.innerWidth;
       const h = stage ? stage.clientHeight : 720;
 
-      // Elliptical orbit radii matching the wide ring in video_1.mp4
+      // Elliptical orbit radii matching the wide ring
       const rx = Math.min(w * 0.44, 560);
       const ry = Math.min(h * 0.24, 165);
       const count = GALLERY_ITEMS.length;
@@ -92,8 +93,11 @@ export function BeyondWorkSection() {
         const opacity = 0.28 + Math.pow(norm, 1.35) * 0.72;
         const blur = depth < 0.05 ? Math.max(0, (0.05 - depth) * 3.4) : 0;
 
-        // Back cards go behind the centered text (z = 32); front cards sweep in front
-        const zIndex = depth < 0.05 ? Math.round(10 + norm * 18) : Math.round(34 + norm * 20);
+        // Back cards go behind the centered text + button (z = 32); front cards sweep in front
+        const zIndex =
+          depth < 0.05
+            ? Math.round(10 + norm * 18)
+            : Math.round(34 + norm * 20);
 
         el.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) scale(${scale.toFixed(3)})`;
         el.style.opacity = opacity.toFixed(3);
@@ -109,6 +113,9 @@ export function BeyondWorkSection() {
   }, []);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Let clicks on the "More about me" link pass through without starting a drag
+    if ((e.target as HTMLElement).closest("a")) return;
+
     draggingRef.current = true;
     dragMovedRef.current = false;
     lastXRef.current = e.clientX;
@@ -139,21 +146,21 @@ export function BeyondWorkSection() {
 
   return (
     <section
-     id="beyond-work"
-     className="relative z-20 w-full overflow-x-clip bg-white pt-0 pb-0"
-     >
-     <div
-      ref={stageRef}
-      onPointerDown={handlePointerDown}
-      onPointerMove={handlePointerMove}
-      onPointerUp={handlePointerUp}
-      onPointerCancel={handlePointerUp}
-       className={`relative mx-auto flex h-[540px] w-full max-w-[1440px] items-center justify-center select-none sm:h-[600px] ${
-       isDragging ? "cursor-grabbing" : "cursor-grab"
-      }`}
+      id="beyond-work"
+      className="relative z-20 w-full overflow-x-clip bg-white pt-0 pb-0"
     >
-        {/* Centered Headline & Copy (z-32 sits between back & front orbiting cards) */}
-        <div className="pointer-events-none relative z-[32] -mt-20 flex max-w-[460px] flex-col items-center px-6 text-center">
+      <div
+        ref={stageRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        className={`relative mx-auto flex h-[540px] w-full max-w-[1440px] items-center justify-center select-none sm:h-[600px] ${
+          isDragging ? "cursor-grabbing" : "cursor-grab"
+        }`}
+      >
+        {/* Centered Headline, Copy & CTA (z-32 sits between back & front orbiting cards) */}
+        <div className="pointer-events-none relative z-[32] -mt-12 flex max-w-[460px] flex-col items-center px-6 text-center">
           <h2 className="font-sans text-[clamp(3.6rem,8vw,6.8rem)] leading-[0.88] font-medium tracking-[-0.04em] text-[#0d0d0d]">
             <span className="block">Beyond</span>
             <span className="block">work</span>
@@ -184,6 +191,13 @@ export function BeyondWorkSection() {
             </span>
             , with many many laughs in between ;)
           </p>
+
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="pointer-events-auto mt-6 flex justify-center"
+          >
+            <PillArrowLink href="/about" label="More about me" />
+          </div>
         </div>
 
         {/* 15 Orbiting Photo Cards */}
