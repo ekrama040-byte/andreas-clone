@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { Inter, Instrument_Serif } from "next/font/google";
 import "./globals.css";
 import { SkyThemeProvider } from "@/components/SkyThemeContext";
@@ -33,7 +34,9 @@ export default function RootLayout({
     <html lang="en" className={`${inter.variable} ${instrumentSerif.variable}`}>
       <body className="antialiased">
         <SkyThemeProvider>
-          <PageMinimizeTransition>{children}</PageMinimizeTransition>
+          <Suspense fallback={null}>
+            <PageMinimizeTransition>{children}</PageMinimizeTransition>
+          </Suspense>
         </SkyThemeProvider>
       </body>
     </html>

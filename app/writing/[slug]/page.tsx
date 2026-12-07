@@ -6,6 +6,12 @@ import { FooterSection } from "@/components/FooterSection";
 import { NoteArtCanvas } from "@/components/NoteArtCanvas";
 import { NOTE_PALETTES, TASTE_NOTES } from "@/lib/notesData";
 
+export function generateStaticParams() {
+  return TASTE_NOTES.map((note) => ({
+    slug: note.slug,
+  }));
+}
+
 export default async function NoteDetailPage({
   params,
 }: {
