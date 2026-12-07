@@ -510,12 +510,20 @@ export default function AboutPage() {
             <div className="rounded-2xl border border-black/[0.06] bg-[#fafafa] p-4">
               <div className="flex items-center gap-2.5">
                 <div className="h-7 w-7 shrink-0 overflow-hidden rounded-lg ring-1 ring-black/[0.06]">
-                  <SkyCanvas
+                  {/* <SkyCanvas
                     cell={8}
                     drift={40}
                     clouds={false}
                     seedOffset={12}
-                  />
+                  /> */}
+                  <SkyCanvas
+                    cell={6}
+                    drift={0}
+                    clouds={false}
+                    cover={0.82}
+                    dither={0.55}
+                   seedOffset={12}
+                   />
                 </div>
                 <span className="text-[13px] font-medium text-[#525252]">
                   Ask about my practice
