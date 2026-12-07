@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ArrowUpRight } from "lucide-react";
+import { PillArrowLink } from "@/components/PillArrowLink";
 
 interface TasteNote {
   slug: string;
@@ -54,16 +55,6 @@ const NOTES: TasteNote[] = [
     palette: ["#22C55E", "#6EE79A", "#BBF7D0", "#ECFDF5"],
     accentText: "#16A34A",
     seed: 61,
-  },
-  {
-    slug: "the-cooldown",
-    date: "2026-11",
-    titleLines: ["The", "cooldown"],
-    number: "07",
-    tilt: "-1.4deg",
-    palette: ["#7C3AED", "#A78BFA", "#DDD6FE", "#F5F3FF"],
-    accentText: "#6D28D9",
-    seed: 79,
   },
 ];
 
@@ -170,18 +161,9 @@ export function TasteNotesSection() {
           <p className="text-[15px] leading-[1.5] text-[#525252] sm:text-[16px]">
             Writing on design, culture, and how I view the world.
           </p>
-
-          <a
-            href="#writing"
-            className="group mt-5 inline-flex items-center gap-2 focus:outline-none"
-          >
-            <span className="rounded-full bg-[#0d0d0d] px-5 py-2.5 text-[14px] font-medium text-white transition-transform group-hover:scale-[1.02]">
-              More writing
-            </span>
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-[#0d0d0d] text-white transition-transform group-hover:scale-105 group-hover:rotate-12">
-              <ArrowUpRight className="h-4 w-4 stroke-[2.2]" />
-            </span>
-          </a>
+              <div className="mt-6">
+              <PillArrowLink href="/writing" label="More writing" />
+             </div>
         </div>
       </div>
 
