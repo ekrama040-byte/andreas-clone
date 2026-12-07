@@ -14,11 +14,66 @@ const BAYER_4X4 = [
   [15, 7, 13, 5],
 ];
 
-const ROUTE = [
-  { name: "Poland", lon: 19.4, lat: 52.1, flag: "🇵🇱" },
-  { name: "The Netherlands", lon: 4.3, lat: 52.08, flag: "🇳🇱" },
-  { name: "United States", lon: -98.0, lat: 39.0, flag: "🇺🇸" },
-] as const;
+type CountryCode = "PL" | "NL" | "US";
+
+const ROUTE: ReadonlyArray<{
+  name: string;
+  lon: number;
+  lat: number;
+  code: CountryCode;
+}> = [
+  { name: "Poland", lon: 19.4, lat: 52.1, code: "PL" },
+  { name: "The Netherlands", lon: 4.3, lat: 52.08, code: "NL" },
+  { name: "United States", lon: -98.0, lat: 39.0, code: "US" },
+];
+
+function SquareFlag({ code }: { code: CountryCode }) {
+  if (code === "PL") {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        className="h-4 w-4 shrink-0 overflow-hidden rounded-[4px] ring-1 ring-black/[0.08]"
+        aria-hidden="true"
+      >
+        <rect width="16" height="8" fill="#FFFFFF" />
+        <rect y="8" width="16" height="8" fill="#DC143C" />
+      </svg>
+    );
+  }
+
+  if (code === "NL") {
+    return (
+      <svg
+        viewBox="0 0 16 16"
+        className="h-4 w-4 shrink-0 overflow-hidden rounded-[4px] ring-1 ring-black/[0.08]"
+        aria-hidden="true"
+      >
+        <rect width="16" height="5.33" fill="#AE1C28" />
+        <rect y="5.33" width="16" height="5.34" fill="#FFFFFF" />
+        <rect y="10.67" width="16" height="5.33" fill="#21468B" />
+      </svg>
+    );
+  }
+
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className="h-4 w-4 shrink-0 overflow-hidden rounded-[4px] ring-1 ring-black/[0.08]"
+      aria-hidden="true"
+    >
+      <rect width="16" height="16" fill="#FFFFFF" />
+      {[0, 2.46, 4.92, 7.38, 9.85, 12.31, 14.77].map((y) => (
+        <rect key={y} y={y} width="16" height="1.23" fill="#B22234" />
+      ))}
+      <rect width="8.5" height="8.6" fill="#3C3B6E" />
+      {[1.8, 4.3, 6.8].map((cy) =>
+        [1.8, 4.25, 6.7].map((cx) => (
+          <circle key={`${cx}-${cy}`} cx={cx} cy={cy} r="0.6" fill="#FFFFFF" />
+        ))
+      )}
+    </svg>
+  );
+}
 
 const MOVEMENTS = [
   {
@@ -419,8 +474,6 @@ export function BuiltToMoveSection() {
 
     const cell = Math.round(lerp(w < 640 ? 12 : 16, w < 640 ? 9 : 12, shrinkT));
 
-    // Cache the 5-tone skyEngine dither fills for the active palette + cell size
-    // (dpr = 1 here because ctx.setTransform(dpr, ...) is already applied)
     const cacheKey = `${activePalette.id}-${cell}`;
     if (!toneCacheRef.current || toneCacheRef.current.key !== cacheKey) {
       toneCacheRef.current = {
@@ -474,15 +527,14 @@ export function BuiltToMoveSection() {
           BAYER_4X4[Math.floor(y / cell) & 3][Math.floor(x / cell) & 3] / 16;
         const rim = rho > 0.86 ? (rho - 0.86) / 0.14 : 0;
 
-        // 5-tone skyEngine ramp: [deep, checker(deep,mid), mid, checker(mid,pale), pale]
         if (land > 0.46 + threshold * 0.2) {
-          ctx.fillStyle = fills[4]; // solid pale (#FFF)
+          ctx.fillStyle = fills[4];
         } else if (land > 0.34 + threshold * 0.2) {
-          ctx.fillStyle = fills[3]; // checker(mid, pale)
+          ctx.fillStyle = fills[3];
         } else if (land > 0.18 + threshold * 0.22 || rim > 0.52 + threshold * 0.32) {
-          ctx.fillStyle = fills[2]; // solid mid
+          ctx.fillStyle = fills[2];
         } else if (rim > 0.22 + threshold * 0.3) {
-          ctx.fillStyle = fills[1]; // checker(deep, mid)
+          ctx.fillStyle = fills[1];
         } else {
           ctx.fillStyle = shrinkT > 0.08 ? oceanShade : fills[0];
         }
@@ -646,35 +698,40 @@ export function BuiltToMoveSection() {
           {ui.poland.visible && (
             <div
               style={{ left: ui.poland.x - 10, top: ui.poland.y + 12 }}
-              className="pointer-events-none absolute z-30 -translate-x-1/2 rounded-lg bg-white px-2.5 py-1 text-[13px] font-medium whitespace-nowrap text-[#0d0d0d] shadow-md"
+              className="pointer-events-none absolute z-30 inline-flex -translate-x-1/2 items-center gap-2 rounded-[9px] bg-white px-2.5 py-1.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap text-[#0d0d0d] shadow-[0_4px_14px_rgba(0,0,0,0.08)]"
             >
-              {ROUTE[0].flag} {ROUTE[0].name}
+              <SquareFlag code={ROUTE[0].code} />
+              <span>{ROUTE[0].name}</span>
             </div>
           )}
 
           {ui.netherlands.visible && (
             <div
               style={{ left: ui.netherlands.x + 18, top: ui.netherlands.y + 8 }}
-              className="pointer-events-none absolute z-30 rounded-lg bg-white px-2.5 py-1 text-[13px] font-medium whitespace-nowrap text-[#0d0d0d] shadow-md"
+              className="pointer-events-none absolute z-30 inline-flex items-center gap-2 rounded-[9px] bg-white px-2.5 py-1.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap text-[#0d0d0d] shadow-[0_4px_14px_rgba(0,0,0,0.08)]"
             >
-              {ROUTE[1].flag} {ROUTE[1].name}
+              <SquareFlag code={ROUTE[1].code} />
+              <span>{ROUTE[1].name}</span>
             </div>
           )}
 
           {ui.usa.visible && (
             <div
               style={{ left: ui.usa.x, top: ui.usa.y + 12 }}
-              className="pointer-events-none absolute z-30 -translate-x-1/2 rounded-lg bg-white px-2.5 py-1 text-[13px] font-medium whitespace-nowrap text-[#0d0d0d] shadow-md"
+              className="pointer-events-none absolute z-30 inline-flex -translate-x-1/2 items-center gap-2 rounded-[9px] bg-white px-2.5 py-1.5 text-[13px] font-medium tracking-[-0.01em] whitespace-nowrap text-[#0d0d0d] shadow-[0_4px_14px_rgba(0,0,0,0.08)]"
             >
               {ui.showTimeEngineer ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="rounded bg-[#1a1a1a] px-1 py-0.5 text-[10px] font-bold text-white">
+                <>
+                  <span className="inline-flex h-4 w-4 items-center justify-center rounded-[4px] bg-[#1a1a1a] text-[8px] font-bold text-white">
                     Cal
                   </span>
-                  Time Engineer
-                </span>
+                  <span>Time Engineer</span>
+                </>
               ) : (
-                `${ROUTE[2].flag} ${ROUTE[2].name}`
+                <>
+                  <SquareFlag code={ROUTE[2].code} />
+                  <span>{ROUTE[2].name}</span>
+                </>
               )}
             </div>
           )}
@@ -686,7 +743,7 @@ export function BuiltToMoveSection() {
             }}
             className="pointer-events-auto absolute right-0 bottom-14 left-0 z-20 mx-auto flex max-w-[1280px] flex-col justify-between gap-8 px-6 sm:px-10 md:flex-row md:items-end"
           >
-            <h2 className="font-serif text-[clamp(2.8rem,5.5vw,4.5rem)] italic font-normal tracking-[-0.02em] text-white">
+            <h2 className="font-sans text-[clamp(2.8rem,5.5vw,4.5rem)] leading-[1.02] font-semibold tracking-[-0.03em] text-white/85">
               Built to move
             </h2>
 
