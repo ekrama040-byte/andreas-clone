@@ -61,6 +61,12 @@ export function SkyCanvas({
     const activeSeed = seed + seedOffset;
 
     const renderFrame = (shift: number) => {
+      if (!skipWhite) {
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        ctx.fillStyle = colors.mid;
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
       const field = buildSky({
         width: size.w,
         height: size.h,
