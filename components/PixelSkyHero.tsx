@@ -31,7 +31,6 @@ type VisitorRole = (typeof ROLES)[number];
 
 const BEFORE_WORDS = ["Designer", "who", "ships", "with", "vision"];
 
-// Exact reference constants from landing-v87-MgOwCLs-.js
 const CELL = 22;
 const WIND_SEC = 40;
 const PEEK_PX = 80;
@@ -102,7 +101,7 @@ export function PixelSkyHero() {
     };
   }, []);
 
-  // Exact 24 FPS Hero Sky + Feathered Clear Mask + Jagged Bottom Edge + Cube Arc
+  // 24 FPS Hero Sky + Feathered Clear Mask + Jagged Bottom Edge + Static Landed Cube
   useEffect(() => {
     const canvas = canvasRef.current;
     const sticky = stickyRef.current;
@@ -123,6 +122,7 @@ export function PixelSkyHero() {
     let clearMask: ((cx: number, cy: number) => number) | null = null;
     let titleCenterY = 0;
     let mouthOpen = 0;
+    let frozenShift = 0;
 
     const measure = () => {
       const kRect = sticky.getBoundingClientRect();
@@ -180,8 +180,10 @@ export function PixelSkyHero() {
 
       const se = reduced ? 1 : progressRef.current;
 
-      // Exact landing-v87 formulas:
-      const be = quantize(1 - clamp01((se - 0.05) / 0.5), Math.max(2, Math.round(STEPS * 0.6)));
+      const be = quantize(
+        1 - clamp01((se - 0.05) / 0.5),
+        Math.max(2, Math.round(STEPS * 0.6))
+      );
       const me = easeInOutCubic(clamp01((se - 0.6) / 0.25));
       const arcLift = Math.sin(Math.PI * me) * height * 0.08;
 
@@ -221,7 +223,7 @@ export function PixelSkyHero() {
 
       const fills = makeToneFills(ctx, colors, dpr, CELL);
 
-      // 1) 4-sided drifting sky with exact feathered text clear mask & jagged bottom edge
+      // 1) 4-sided drifting sky with feathered text clear mask & jagged bottom edge
       if (be > 0.01) {
         const raw = buildSky({
           width,
@@ -258,20 +260,26 @@ export function PixelSkyHero() {
         ctx.restore();
       }
 
-      // 2) Collected pixel cube flying into the inline slot + printer-slot mouth on hover
+      // 2) Collected pixel cube flying into the inline slot (freezes & fills full once landed)
       const cubeAlpha = clamp01((se - 0.18) / 0.25);
       if (cubeAlpha > 0.01) {
-        const gridN = 6;
+        if (!isLanded) {
+          frozenShift = shift * 0.45;
+        }
+
+        const gridN = 8;
         const subCell = cube.size / gridN;
         const blockField = buildSky({
           width: cube.size,
           height: cube.size,
           cell: subCell,
           seed: seed + 5,
-          shift: shift * 0.45,
+          shift: frozenShift,
           clouds: false,
+          cover: 0.5 + me * 0.35, // smoothly fills up to 0.85 as it lands
+          dither: 0.55,
         });
-        const cubeFills = makeToneFills(ctx, colors, dpr, Math.max(10, subCell));
+        const cubeFills = makeToneFills(ctx, colors, dpr, Math.max(8, subCell));
 
         ctx.save();
         ctx.globalAlpha = cubeAlpha;
@@ -288,7 +296,9 @@ export function PixelSkyHero() {
             dy = rowIdx < splitRow ? -splitPx * 0.45 : splitPx;
           }
 
-          ctx.fillStyle = cubeFills[c.tone];
+          // Cap pure-white tone 4 -> dithered tone 3 once landed so the square stays solid on white
+          const tone = isLanded ? Math.min(c.tone, 3) : c.tone;
+          ctx.fillStyle = cubeFills[tone];
           ctx.fillRect(
             Math.round((cube.x + c.x) * dpr),
             Math.round((cube.y + c.y + dy) * dpr),
@@ -300,7 +310,9 @@ export function PixelSkyHero() {
         if (mouthOpen > 0.05) {
           const slotX = Math.round((cube.x + subCell) * dpr);
           const slotW = Math.round((cube.size - subCell * 2) * dpr);
-          const slotY = Math.round((cube.y + splitRow * subCell - splitPx * 0.45) * dpr);
+          const slotY = Math.round(
+            (cube.y + splitRow * subCell - splitPx * 0.45) * dpr
+          );
           const slotH = Math.max(2, Math.round(splitPx * 1.45 * dpr));
           ctx.fillStyle = "rgba(0,0,0,0.45)";
           ctx.fillRect(slotX, slotY, slotW, slotH);
@@ -318,7 +330,7 @@ export function PixelSkyHero() {
   }, [palette, seed]);
 
   const out = clamp01(progress / 0.3);
-  const swapped = progress >= 0.62; // exact kr = 0.62
+  const swapped = progress >= 0.62;
   const navbarVisible = progress < 0.2 || progress > 0.88;
   const displayTitle = visitorName.trim() || visitorRole;
 
@@ -497,7 +509,14 @@ export function PixelSkyHero() {
               </div>
 
               <div className="mt-4 aspect-square w-full overflow-hidden rounded-xl border border-black/[0.05]">
-                <SkyCanvas cell={16} drift={40} clouds={false} seedOffset={5} />
+                <SkyCanvas
+                  cell={16}
+                  drift={40}
+                  clouds={false}
+                  cover={0.82}
+                  dither={0.55}
+                  seedOffset={5}
+                />
               </div>
 
               <div className="mt-5">
