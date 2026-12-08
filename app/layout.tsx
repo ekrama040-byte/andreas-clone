@@ -18,16 +18,35 @@ const instrumentSerif = Instrument_Serif({
   variable: "--font-serif",
   display: "swap",
 });
+const SITE_URL = "https://andreas-clone-cloned.vercel.app";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(SITE_URL),
   title: "Andreas Kruszakin, growth-focused design engineer in Europe",
   description:
     "I'm Andreas, a growth-focused design engineer who is design first and builds the system underneath. I make founders' products easy to get, so customers buy.",
   openGraph: {
-    images: [{ url: "https://andreas.vision/og/home.png" }],
+    type: "website",
+    url: SITE_URL,
+    siteName: "Andreas Kruszakin",
+    title: "Andreas Kruszakin, growth-focused design engineer in Europe",
+    description:
+      "I'm Andreas, a growth-focused design engineer who is design first and builds the system underneath. I make founders' products easy to get, so customers buy.",
+    images: [
+      {
+        url: "/og-home.png",
+        width: 1200,
+        height: 630,
+        alt: "Andreas Kruszakin, growth-focused design engineer in Europe",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
-    images: [{ url: "https://andreas.vision/og/home.png" }],
+    title: "Andreas Kruszakin, growth-focused design engineer in Europe",
+    description:
+      "I'm Andreas, a growth-focused design engineer who is design first and builds the system underneath. I make founders' products easy to get, so customers buy.",
+    images: ["/og-home.png"],
   },
 };
 
