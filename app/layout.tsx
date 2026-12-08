@@ -18,11 +18,17 @@ const instrumentSerif = Instrument_Serif({
   variable: "--font-serif",
   display: "swap",
 });
-
 export const metadata: Metadata = {
   title: "Andreas Kruszakin, growth-focused design engineer in Europe",
   description:
-    "Making precise, joyful interfaces and the tools to build them, from first sketch to production.",
+    "I'm Andreas, a growth-focused design engineer who is design first and builds the system underneath. I make founders' products easy to get, so customers buy.",
+  openGraph: {
+    images: [{ url: "https://andreas.vision/og/home.png" }],
+  },
+  twitter: {
+    card: "summary_large_image",
+    images: [{ url: "https://andreas.vision/og/home.png" }],
+  },
 };
 
 export default function RootLayout({
